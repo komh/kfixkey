@@ -15,10 +15,12 @@
 #include <os2.h>
 
 #include <stdio.h>
+#include <string.h>
 #include <io.h>
 #include <process.h>
 
 #define KFIXKEY_PIPE_NAME  "\\PIPE\\KFIXKEY"
+#define KFIXKEY_CFG_NAME   "KFIXKEY.CFG"
 
 #define PM_SESSION_ID   1
 
@@ -85,9 +87,23 @@ typedef struct tagMONITORARGS
     MONOUT  out;
 } MONITORARGS, *PMONITORARGS;
 
+#define MAX_NAME_LEN 32
+
+typedef struct tagKEYELEMENT
+{
+    char name[ MAX_NAME_LEN + 1 ];  /* key name */
+    int  raw;                       /* raw scan code */
+    int  fixed;                     /* fixed scan code */
+} KEYELEMENT, *PKEYELEMENT;
+
 static int m_detached = 0;
 static int m_logfile = 0;
 static volatile int m_testmode = 0;
+static volatile int m_reload = 1;
+
+#define MAX_KEY_ELEMENTS 128
+static KEYELEMENT m_keyelms[ MAX_KEY_ELEMENTS + 1 ];
+static int m_keycnt = 0;
 
 #define dprintf( ... )                                      \
 {                                                           \
@@ -99,6 +115,98 @@ static volatile int m_testmode = 0;
         fprintf( dprintf_fp, __VA_ARGS__ );                 \
         fclose( dprintf_fp );                               \
     }                                                       \
+}
+
+static void loadconfig( void )
+{
+    char cfgpath[ PATH_MAX ];
+    FILE *fp;
+
+    *strrchr( _cmdname( cfgpath ), '\\') = '\0';
+    strcat( cfgpath, "\\" KFIXKEY_CFG_NAME );
+
+    dprintf("Loading %s...\n", cfgpath );
+
+    fp = fopen( cfgpath, "rt");
+    if( fp != NULL )
+    {
+        char buf[ 8192 ];
+        char *p;
+
+        m_keycnt = 0;
+
+        while( m_keycnt < MAX_KEY_ELEMENTS
+               && fgets( buf, sizeof( buf ), fp ) != NULL )
+        {
+            for( p = buf + strlen( buf ) - 1; p >= buf; p-- )
+            {
+                /* remove NL and a comment starting with ';' */
+                if( *p == '\n' || *p == ';')
+                    *p = '\0';
+            }
+
+            p = buf;
+
+            /* skip leading spaces or tabs */
+            while( *p == ' ' || *p == '\t')
+                p++;
+
+            /* skip an empty line */
+            if( *p )
+            {
+                PKEYELEMENT pkey = &m_keyelms[ m_keycnt ];
+
+                pkey->raw = -1;
+                pkey->fixed = -1;
+
+                sscanf( p, "%32s %i %i",
+                        pkey->name, &pkey->raw, &pkey->fixed );
+
+                /* raw scan code was provided */
+                if( pkey->raw != -1 )
+                {
+                    /* fixed scan code was not provided, use raw scan code */
+                    if( pkey->fixed == -1 )
+                        pkey->fixed = pkey->raw;
+
+                    m_keycnt++;
+                }
+            }
+        }
+
+        fclose( fp );
+    }
+
+    dprintf("Loaded %d key elements.\n", m_keycnt );
+
+    m_keyelms[ m_keycnt ].raw = -1;
+}
+
+PKEYELEMENT findkey( int raw )
+{
+    PKEYELEMENT pkey;
+
+    for( pkey = &m_keyelms[ 0 ]; pkey->raw != -1; pkey++ )
+    {
+        if( pkey->raw == raw )
+            return pkey;
+    }
+
+    return NULL;
+}
+
+static void showpkt( PKEYPACKET ppkt )
+{
+    dprintf("char = %3d, scan = %3d, status = %02x, state = %04x, mf = %04x, ddf = %02x\n",
+            ppkt->key.chChar, ppkt->key.chScan, ppkt->key.fbStatus,
+            ppkt->key.fsState, ppkt->monflags, ppkt->ddflags );
+
+    dprintf("%s%s%s\n", ( ppkt->ddflags & DDF_KEYBREAK )
+                            ? "KEYBREAK " : "",
+                        ( ppkt->ddflags & DDF_SECONDARY )
+                            ? "SECONDARY " : "",
+                        ( ppkt->ddflags & DDF_UNDEFKEY ) == DDF_UNDEFKEY
+                            ? "UNDEFKEY " : "");
 }
 
 static void monitor( void *args )
@@ -121,48 +229,34 @@ static void monitor( void *args )
             break;
         }
 
-        dprintf("char = %3d, scan = %3d, status = %02x, state = %04x, mf = %04x, ddf = %02x\n",
-                pkt.key.chChar, pkt.key.chScan, pkt.key.fbStatus,
-                pkt.key.fsState, pkt.monflags, pkt.ddflags );
-        dprintf("%s%s%s\n", ( pkt.ddflags & DDF_KEYBREAK )
-                                ? "KEYBREAK " : "",
-                            ( pkt.ddflags & DDF_SECONDARY )
-                                ? "SECONDARY " : "",
-                            ( pkt.ddflags & DDF_UNDEFKEY ) == DDF_UNDEFKEY
-                                ? "UNDEFKEY " : "");
+        showpkt( &pkt );
+
+        if( m_reload )
+        {
+            loadconfig();
+            m_reload = 0;
+        }
 
         if(( pkt.ddflags & DDF_UNDEFKEY ) == DDF_UNDEFKEY )
         {
-            if( pkt.key.chScan == 0x5B      /* Left Windows key */
-                || pkt.key.chScan == 0x5C   /* Right Windows key */
-                || pkt.key.chScan == 0x5D ) /* Context Menu key */
+            PKEYELEMENT pkey = findkey( pkt.key.chScan );
+
+            if( pkey != NULL )
             {
                 pkt.ddflags &= ~DDF_UNDEFKEY;
 
                 pkt.key.chChar = 0;
+                pkt.key.chScan = pkey->fixed;
                 pkt.key.fbStatus = ST_EXTENDED_KEY | ST_FINAL_INTERIM_OFF;
-                pkt.key.bNlsShift = 0;
-                /* preserve shift key status flag in pkt.key.fsState */
-
-                switch( pkt.key.chScan )
-                {
-                    case 0x5B:
-                        pkt.key.chScan = 0x7E;  /* Left Windows key */
-                        break;
-
-                    case 0x5C:
-                        pkt.key.chScan = 0x7F;  /* Right Windows key */
-                        break;
-
-                    case 0x5D:
-                        pkt.key.chScan = 0x7C;  /* Context Menu key */
-                        break;
-                }
+                /* preserve anything else */
 
                 pkt.monflags = MAKEUSHORT( LOBYTE( pkt.monflags ),
                                            pkt.key.chScan
                                            | (( pkt.ddflags & DDF_KEYBREAK )
                                               ? 0x80 : 0 ));
+
+                dprintf("Fixed UNDEFKEY:\n");
+                showpkt( &pkt );
             }
         }
 
@@ -350,9 +444,7 @@ int main( int argc, char *argv[])
         }
 
         if( cmd == 'r')
-        {
-            /* TODO: Reload configuration */
-        }
+            m_reload = 1;
 
 disconnect:
         DosDisConnectNPipe( hpipe );
