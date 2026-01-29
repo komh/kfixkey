@@ -87,6 +87,7 @@ typedef struct tagMONITORARGS
 
 static int m_detached = 0;
 static int m_logfile = 0;
+static volatile int m_testmode = 0;
 
 #define dprintf( ... )                                      \
 {                                                           \
@@ -113,6 +114,12 @@ static void monitor( void *args )
         if( DosMonRead(( PBYTE )&pmon->in, MON_WAIT, ( PBYTE )&pkt, &len )
             != 0 )
             break;
+
+        if( m_testmode && pkt.key.chChar == 27/* ESC */ )
+        {
+            m_testmode = 0;
+            break;
+        }
 
         dprintf("ch = '%c', sc = %d, monflags = %x, ddflags = %x\n",
                 pkt.key.chChar, pkt.key.chScan, pkt.monflags,
@@ -154,16 +161,18 @@ static void monitor( void *args )
             }
         }
 
-        DosMonWrite(( PBYTE )&pmon->out, ( PBYTE )&pkt, len );
+        if( !m_testmode )
+            DosMonWrite(( PBYTE )&pmon->out, ( PBYTE )&pkt, len );
     }
 }
 
 static void showusage( void )
 {
-    dprintf("Usage: KFIXKEY[.EXE] [/q] [/r] [/l]\n"
+    dprintf("Usage: KFIXKEY[.EXE] [/q] [/r] [/l] [/t]\n"
             "   /q: Quit KFIXKEY when KFIXKEY is running.\n"
             "   /r: Reload KFIXKEY.CFG when KFIXKEY is running.\n"
-            "   /l: Log to KFIXKEY.LOG on the root.\n");
+            "   /l: Log to KFIXKEY.LOG on the root.\n"
+            "   /t: Test mode. Run KFIXKEY in full screen mode.\n");
 }
 
 int main( int argc, char *argv[])
@@ -188,7 +197,8 @@ int main( int argc, char *argv[])
         char *opt = argv[ cmd ];
 
         if( !( opt[ 0 ] == '/' || opt[ 0 ] == '-' )
-            || !( opt[ 1 ] == 'q' || opt[ 1 ] == 'r' || opt[ 1 ] == 'l' ))
+            || !( opt[ 1 ] == 'q' || opt[ 1 ] == 'r' || opt[ 1 ] == 'l'
+                  || opt[ 1 ] == 't'))
         {
             dprintf("Invalid option!!! [%s]\n", opt );
             showusage();
@@ -208,6 +218,10 @@ int main( int argc, char *argv[])
 
             case 'l':
                 m_logfile = 1;
+                break;
+
+            case 't':
+                m_testmode = 1;
                 break;
 
             default:
@@ -233,7 +247,7 @@ int main( int argc, char *argv[])
             return 1;
         }
     }
-    else
+    else if( !m_testmode )
     {
         rc = DosOpen( KFIXKEY_PIPE_NAME, &hpipe, &actual, 0, FILE_NORMAL,
                       FILE_OPEN, OPEN_ACCESS_WRITEONLY | OPEN_SHARE_DENYWRITE,
@@ -284,7 +298,7 @@ int main( int argc, char *argv[])
     mon.out.cb = sizeof( mon.out );
 
     rc = DosMonReg( hmon, ( PBYTE )&mon.in, ( PBYTE )&mon.out,
-                    MONREG_FIRST, PM_SESSION_ID );
+                    MONREG_FIRST, m_testmode ? ( USHORT )-1 : PM_SESSION_ID );
     if( rc != 0 )
     {
         dprintf("Failed to register a keyboard monitor!!! rc = %ld\n", rc );
@@ -297,7 +311,7 @@ int main( int argc, char *argv[])
 
     tid = _beginthread( monitor, NULL, 1024 * 1024, &mon );
 
-    for( rc = 0, cmd = 0; rc == 0 && cmd != 'q';)
+    for( rc = 0, cmd = 0; !m_testmode && rc == 0 && cmd != 'q';)
     {
         do
         {
@@ -330,6 +344,9 @@ int main( int argc, char *argv[])
 disconnect:
         DosDisConnectNPipe( hpipe );
     }
+
+    while( m_testmode )
+        DosSleep( 1 );
 
     DosMonClose( hmon );
     while( DosWaitThread( &tid, DCWW_WAIT ) == ERROR_INTERRUPT )
