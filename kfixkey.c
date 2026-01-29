@@ -124,6 +124,12 @@ static void monitor( void *args )
         dprintf("ch = '%c', sc = %d, monflags = %x, ddflags = %x\n",
                 pkt.key.chChar, pkt.key.chScan, pkt.monflags,
                 pkt.ddflags );
+        dprintf("%s%s%s\n", ( pkt.ddflags & DDF_KEYBREAK )
+                                ? "KEYBREAK " : "",
+                            ( pkt.ddflags & DDF_SECONDARY )
+                                ? "SECONDARY " : "",
+                            ( pkt.ddflags & DDF_UNDEFKEY ) == DDF_UNDEFKEY
+                                ? "UNDEFKEY " : "");
 
         if(( pkt.ddflags & DDF_UNDEFKEY ) == DDF_UNDEFKEY )
         {
