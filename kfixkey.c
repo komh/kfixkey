@@ -121,9 +121,9 @@ static void monitor( void *args )
             break;
         }
 
-        dprintf("ch = '%c', sc = %d, monflags = %x, ddflags = %x\n",
-                pkt.key.chChar, pkt.key.chScan, pkt.monflags,
-                pkt.ddflags );
+        dprintf("char = %3d, scan = %3d, status = %02x, state = %04x, mf = %04x, ddf = %02x\n",
+                pkt.key.chChar, pkt.key.chScan, pkt.key.fbStatus,
+                pkt.key.fsState, pkt.monflags, pkt.ddflags );
         dprintf("%s%s%s\n", ( pkt.ddflags & DDF_KEYBREAK )
                                 ? "KEYBREAK " : "",
                             ( pkt.ddflags & DDF_SECONDARY )
