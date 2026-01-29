@@ -138,7 +138,6 @@ static void monitor( void *args )
                 || pkt.key.chScan == 0x5D ) /* Context Menu key */
             {
                 pkt.ddflags &= ~DDF_UNDEFKEY;
-                pkt.ddflags |= DDF_SHIFTKEY;
 
                 pkt.key.chChar = 0;
                 pkt.key.fbStatus = ST_EXTENDED_KEY | ST_FINAL_INTERIM_OFF;
