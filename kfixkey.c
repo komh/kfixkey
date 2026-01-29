@@ -237,6 +237,14 @@ int main( int argc, char *argv[])
         }
     }
 
+    if( quit + reload + m_testmode > 1 )
+    {
+        dprintf("/q, /r and /t are mutually exclusive!!!\n");
+        showusage();
+
+        return 1;
+    }
+
     rc = DosCreateNPipe( KFIXKEY_PIPE_NAME, &hpipe, NP_ACCESS_INBOUND,
                          NP_WAIT | NP_TYPE_MESSAGE | NP_READMODE_MESSAGE | 1,
                          0, 1024, 0 );
