@@ -311,7 +311,7 @@ int main( int argc, char *argv[])
     mon.out.cb = sizeof( mon.out );
 
     rc = DosMonReg( hmon, ( PBYTE )&mon.in, ( PBYTE )&mon.out,
-                    MONREG_FIRST, m_testmode ? ( USHORT )-1 : PM_SESSION_ID );
+                    MONREG_LAST, m_testmode ? ( USHORT )-1 : PM_SESSION_ID );
     if( rc != 0 )
     {
         dprintf("Failed to register a keyboard monitor!!! rc = %ld\n", rc );
